@@ -95,6 +95,7 @@ details summary{cursor:pointer;color:var(--mute);font-size:15px;min-height:32px}
     <div><label for="optCount">問題数</label><select id="optCount"><option value="10">10問</option><option value="20" selected>20問</option><option value="30">30問</option><option value="0">全曲</option></select></div>
     <div><label for="optBase">最初に流す長さ</label><select id="optBase"><option value="0.5">0.5秒</option><option value="1" selected>1秒</option><option value="2">2秒</option><option value="3">3秒</option></select></div>
     <div><label for="optMode">答え方</label><select id="optMode"><option value="choice">4択</option><option value="input">曲名を入力</option></select></div>
+    <div><label for="optLag">音の遅れ補正</label><select id="optLag"><option value="0">なし（有線・本体スピーカー）</option><option value="0.3">0.3秒（ワイヤレスイヤホン）</option><option value="0.6">0.6秒</option></select></div>
     <div><label for="optDevice">再生する場所</label><select id="optDevice"><option value="sdk">このブラウザ</option></select></div>
   </div>
   <label class="chk" style="margin-top:8px"><input type="checkbox" id="optVariant" checked>ライブ・リミックス・Instrumentalなどの別バージョンを除く</label>
@@ -332,6 +333,7 @@ function initSDK(){
     player.addListener('initialization_error', e => say($('setupStatus'), 'ブラウザ再生を初期化できません：' + e.message + '（「再生する場所」で別の端末を選んでください）', true));
     player.addListener('authentication_error', e => say($('setupStatus'), '認証エラー：' + e.message + '（ログインし直してください）', true));
     player.addListener('account_error', () => say($('setupStatus'), 'ブラウザ再生にはSpotify Premiumが必要です。', true));
+    player.addListener('player_state_changed', () => { if (!answered) hideMeta(); });
     player.addListener('playback_error', e => say($('quizStatus'), '再生エラー：' + e.message, true));
     player.connect();
     setTimeout(() => { if (!sdkId) { say($('setupStatus'), 'このブラウザでは再生の準備ができませんでした。Spotifyアプリを開いてから「再生先を更新」を押し、「再生する場所」でそのスマホ（またはPC）を選んでください。', true); refreshDevices(); } }, 10000);
@@ -362,25 +364,39 @@ async function playFrom0(uri, sec){
   if (!id) { say($('quizStatus'), '再生先の準備ができていません。少し待つか、設定で別の端末を選んでください。', true); return; }
   clearTimeout(stopTimer);
   const my = ++playToken;
-  if (player && player.activateElement) { try { await player.activateElement(); } catch(e){} }
-  try { await api('/me/player/play?device_id=' + encodeURIComponent(id), { method:'PUT', body:JSON.stringify({ uris:[uri], position_ms:0 }) }); }
-  catch(e) { say($('quizStatus'), '再生できませんでした：' + e.message, true); return; }
-  say($('quizStatus'), '');
-  let pos = 0;
-  if ($('optDevice').value === 'sdk' && player) {
-    // 実際に音が出始めた位置を確認してから止めるタイマーを張る
+  const useSdk = $('optDevice').value === 'sdk' && player;
+  if (useSdk && player.activateElement) { try { player.activateElement(); } catch(e){} } // タップ中に同期で呼ぶ（スマホの自動再生制限対策）
+  // 直前の状態（同じ曲を一時停止した位置）を覚えておき、古い状態を「再生開始」と誤認しないようにする
+  let prevPos = 0;
+  if (useSdk) { try { const st0 = await player.getCurrentState(); if (st0 && st0.track_window.current_track && st0.track_window.current_track.uri === uri) prevPos = st0.position; } catch(e){} }
+  say($('quizStatus'), '読み込み中…');
+  const send = () => api('/me/player/play?device_id=' + encodeURIComponent(id), { method:'PUT', body:JSON.stringify({ uris:[uri], position_ms:0 }) });
+  try { await send(); }
+  catch(e) {
+    // スマホでブラウザの再生端末が切れていることがあるので、つなぎ直して1回だけやり直す
+    if (useSdk) { try { await player.connect(); await sleep(1500); await send(); } catch(e2) { say($('quizStatus'), '再生できませんでした：' + e2.message + '（もう一度押すか、設定で再生先をSpotifyアプリに変えてください）', true); return; } }
+    else { say($('quizStatus'), '再生できませんでした：' + e.message, true); return; }
+  }
+  if (my !== playToken) return;
+  let pos = 0, started = !useSdk;
+  if (useSdk) {
+    // 実際に頭から鳴り始めたのを確認してから、止めるタイマーを張る
     const t0 = performance.now();
-    while (my === playToken && performance.now() - t0 < 4000) {
+    while (my === playToken && performance.now() - t0 < 8000) {
       const st = await player.getCurrentState();
-      if (st && !st.paused && st.position > 0 && st.track_window.current_track) { pos = st.position; break; }
+      if (st && !st.paused && st.position < 3000 && (prevPos < 400 || st.position < prevPos - 200)) { pos = st.position; started = true; break; }
       await sleep(40);
     }
   } else { await sleep(350); }
   if (my !== playToken) return;
+  if (!started) { pause(); say($('quizStatus'), '再生が始まりませんでした。もう一度押してください（続く場合は設定で再生先をSpotifyアプリに）。', true); return; }
+  say($('quizStatus'), '');
   hideMeta();
   if (sec == null) { setReel(true, 0); return; }
-  const remain = Math.max(0, sec * 1000 - pos);
-  animateReel(remain, sec * 1000, pos);
+  const lag = +$('optLag').value * 1000;
+  const total = sec * 1000 + lag;
+  const remain = Math.max(0, total - pos);
+  animateReel(remain, total, pos);
   stopTimer = setTimeout(() => { if (my === playToken) pause(); }, remain);
 }
 let rafId = 0;
