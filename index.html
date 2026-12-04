@@ -68,7 +68,8 @@ details summary{cursor:pointer;color:var(--mute);font-size:15px;min-height:32px}
   </div>
   <div id="loggedBox" class="hide">
     <p style="margin:0 0 10px"><span class="conn-ok">接続済み</span> <span id="meName"></span></p>
-    <div class="row"><button id="logoutBtn">ログアウト</button></div>
+    <div class="row"><button id="shareBtn">友達用リンクをコピー</button><button id="logoutBtn">ログアウト</button></div>
+    <p style="color:var(--mute);font-size:13px;margin:8px 0 0">友達用リンクはClient IDが入った状態で開きます。友達のSpotifyのメールアドレスを開発者ダッシュボードの User Management に追加してから送ってください（5人まで）。</p>
   </div>
   <div class="status" id="connStatus"></div>
 </section>
@@ -201,6 +202,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const say = (el, msg, err) => { el.textContent = msg; el.classList.toggle('err', !!err); };
 
 $('redir').textContent = REDIRECT;
+{ const qcid = new URLSearchParams(location.search).get('cid'); if (qcid && /^[0-9a-f]{32}$/i.test(qcid)) { store.set('cid', qcid); history.replaceState(null, '', REDIRECT); } }
 $('cid').value = store.get('cid') || '';
 $('copyRedir').onclick = async () => { try { await navigator.clipboard.writeText(REDIRECT); $('copyRedir').textContent = 'コピーしました'; } catch(e){ $('copyRedir').textContent = 'コピーできませんでした'; } };
 
@@ -369,51 +371,109 @@ $('devRefresh').onclick = refreshDevices;
 const deviceId = () => $('optDevice').value === 'sdk' ? sdkId : $('optDevice').value;
 
 function hideMeta(){ try { if ('mediaSession' in navigator && quizActive) navigator.mediaSession.metadata = new MediaMetadata({ title:'？？？', artist:'イントロクイズ' }); } catch(e){} }
+const useSdk = () => $('optDevice').value === 'sdk' && !!player;
+const volNow = () => (+$('vol').value || 60) / 100;
+const nameOf = uri => ((qs.find(t => t.uri === uri) || pool.find(t => t.uri === uri) || {}).name);
+const isTrack = (st, uri) => { const c = st && st.track_window && st.track_window.current_track; return !!c && (c.uri === uri || c.name === nameOf(uri)); };
+const sendPlay = (devId, uri) => api('/me/player/play?device_id=' + encodeURIComponent(devId), { method:'PUT', body:JSON.stringify({ uris:[uri], position_ms:0 }) });
+async function sendPlaySdk(uri){
+  try { await sendPlay(sdkId, uri); }
+  catch(e) { const nid = await revive(); await sendPlay(nid, uri); }
+}
+async function waitState(cond, ms){
+  const t0 = performance.now();
+  while (performance.now() - t0 < ms) { const st = await player.getCurrentState(); if (cond(st)) return st; await sleep(40); }
+  return null;
+}
+
+/* 先読み：次の曲を音を消して頭だけ読み込み、一時停止して0秒に戻しておく。
+   本番の再生はブラウザ内の「頭出し＋再開」だけになるので、すぐ鳴り、途中で切れにくい。
+   iPhoneは音量を変えられない（無音にできない）ので先読みしない。 */
+let preparedUri = null, preparing = null, prepToken = 0;
+function prepare(uri){
+  if (!useSdk() || IS_IOS || !sdkId) return Promise.resolve(false);
+  if (preparedUri === uri) return Promise.resolve(true);
+  if (preparing && preparing.uri === uri) return preparing.promise;
+  const my = ++prepToken;
+  preparedUri = null;
+  const promise = (async () => {
+    try {
+      await player.setVolume(0);
+      await sendPlaySdk(uri);
+      const st = await waitState(x => x && !x.paused && isTrack(x, uri), 8000);
+      await player.pause();
+      await player.seek(0);
+      if (my !== prepToken) return false;
+      if (!st) return false;
+      preparedUri = uri;
+      return true;
+    } catch(e) { return false; }
+    finally { if (my === prepToken) { preparing = null; try { await player.setVolume(volNow()); } catch(e){} } }
+  })();
+  preparing = { uri, promise };
+  return promise;
+}
+function cancelPrepare(){ if (preparing) { prepToken++; preparing = null; try { player.setVolume(volNow()); } catch(e){} } }
+
 async function pause(){
   clearTimeout(stopTimer); playToken++;
   setReel(false, 0);
-  try { if ($('optDevice').value === 'sdk' && player) await player.pause(); else await api('/me/player/pause?device_id=' + encodeURIComponent(deviceId()), { method:'PUT' }); } catch(e){}
+  try { if (useSdk()) await player.pause(); else await api('/me/player/pause?device_id=' + encodeURIComponent(deviceId()), { method:'PUT' }); } catch(e){}
 }
 async function playFrom0(uri, sec){
   const id = deviceId();
   if (!id) { say($('quizStatus'), '再生先の準備ができていません。少し待つか、設定で別の端末を選んでください。', true); return; }
   clearTimeout(stopTimer);
   const my = ++playToken;
-  const useSdk = $('optDevice').value === 'sdk' && player;
-  if (useSdk && player.activateElement) { try { player.activateElement(); } catch(e){} } // タップ中に同期で呼ぶ（スマホの自動再生制限対策）
-  // 直前の状態（同じ曲を一時停止した位置）を覚えておき、古い状態を「再生開始」と誤認しないようにする
-  let prevPos = 0;
-  if (useSdk) { try { const st0 = await player.getCurrentState(); if (st0 && st0.track_window.current_track && st0.track_window.current_track.uri === uri) prevPos = st0.position; } catch(e){} }
-  say($('quizStatus'), '読み込み中…');
-  const send = devId => api('/me/player/play?device_id=' + encodeURIComponent(devId), { method:'PUT', body:JSON.stringify({ uris:[uri], position_ms:0 }) });
-  try { await send(id); }
-  catch(e) {
-    if (useSdk) {
-      try { const nid = await revive(); if (my !== playToken) return; player.activateElement && player.activateElement(); await send(nid); }
-      catch(e2) { say($('quizStatus'), '再生できませんでした：' + e2.message + '。ページを再読み込みするか、設定で再生先をSpotifyアプリに変えてください。', true); return; }
-    } else { say($('quizStatus'), '再生できませんでした：' + e.message + '（Spotifyアプリを開いてから「再生先を更新」を押してください）', true); return; }
+  const sdk = useSdk();
+  if (sdk && player.activateElement) { try { player.activateElement(); } catch(e){} } // タップ中に同期で呼ぶ（スマホの自動再生制限対策）
+  const target = sec == null ? null : sec * 1000 + (+$('optLag').value * 1000);
+
+  if (!sdk) { // Spotifyアプリなど別の端末：APIで再生してタイマーで止める
+    say($('quizStatus'), '読み込み中…');
+    try { await sendPlay(id, uri); } catch(e) { say($('quizStatus'), '再生できませんでした：' + e.message + '（Spotifyアプリを開いてから「再生先を更新」を押してください）', true); return; }
+    await sleep(350);
+    if (my !== playToken) return;
+    say($('quizStatus'), '');
+    if (target == null) { setReel(true, 0); return; }
+    animateReel(target, target, 0);
+    stopTimer = setTimeout(() => { if (my === playToken) pause(); }, target);
+    return;
   }
-  if (my !== playToken) return;
-  let pos = 0, started = !useSdk;
-  if (useSdk) {
-    // 実際に頭から鳴り始めたのを確認してから、止めるタイマーを張る
-    const t0 = performance.now();
-    while (my === playToken && performance.now() - t0 < 8000) {
-      const st = await player.getCurrentState();
-      if (st && !st.paused && st.position < 3000 && (prevPos < 400 || st.position < prevPos - 200)) { pos = st.position; started = true; break; }
-      await sleep(40);
+
+  try {
+    if (preparing && preparing.uri === uri) { say($('quizStatus'), '読み込み中…'); await preparing.promise; }
+    if (my !== playToken) return;
+    if (preparedUri === uri && sec != null) {
+      await player.seek(0);
+      await player.setVolume(volNow());
+      await player.resume();
+    } else {
+      cancelPrepare();
+      preparedUri = (sec != null) ? uri : null; // 続きを聴く場合は先読み扱いにしない
+      say($('quizStatus'), '読み込み中…');
+      await player.setVolume(volNow());
+      await sendPlaySdk(uri);
     }
-  } else { await sleep(350); }
+  } catch(e) { say($('quizStatus'), '再生できませんでした：' + e.message + '。ページを再読み込みするか、設定で再生先をSpotifyアプリに変えてください。', true); return; }
   if (my !== playToken) return;
-  if (!started) { pause(); say($('quizStatus'), '再生が始まりませんでした。もう一度押してください（続く場合は設定で再生先をSpotifyアプリに）。', true); return; }
-  say($('quizStatus'), '');
-  hideMeta();
-  if (sec == null) { setReel(true, 0); return; }
-  const lag = +$('optLag').value * 1000;
-  const total = sec * 1000 + lag;
-  const remain = Math.max(0, total - pos);
-  animateReel(remain, total, pos);
-  stopTimer = setTimeout(() => { if (my === playToken) pause(); }, remain);
+
+  // 実際の再生位置を見ながら止める（開始が遅れても、指定秒数ぶんは必ず鳴らす）
+  const t0 = performance.now();
+  let started = false;
+  setReel(true, 0);
+  while (my === playToken) {
+    const st = await player.getCurrentState();
+    if (my !== playToken) return;
+    if (st && !st.paused && isTrack(st, uri) && (started || st.position < 3000)) {
+      if (!started) { started = true; say($('quizStatus'), ''); hideMeta(); if (target == null) return; }
+      $('reel').style.setProperty('--p', Math.min(100, st.position / target * 100) + '%');
+      if (st.position >= target) { pause(); return; }
+    }
+    if (!started && performance.now() - t0 > 9000) { pause(); say($('quizStatus'), '再生が始まりませんでした。もう一度押してください（続く場合はページを再読み込み）。', true); return; }
+    if (started && performance.now() - t0 > target + 15000) { pause(); return; }
+    await sleep(25);
+  }
 }
 let rafId = 0;
 function setReel(on, p){ cancelAnimationFrame(rafId); $('reel').classList.toggle('playing', on); $('reel').style.setProperty('--p', (p * 100) + '%'); }
@@ -424,7 +484,7 @@ function animateReel(remain, total, already){
   rafId = requestAnimationFrame(tick);
 }
 if (IS_IOS) { $('vol').parentElement.innerHTML = '<span style="color:var(--mute);font-size:14px">音量はスマホ本体のボタンで調整してください</span>'; }
-else $('vol').oninput = () => { const v = $('vol').value / 100; if ($('optDevice').value === 'sdk' && player) player.setVolume(v); };
+else $('vol').oninput = () => { if (useSdk() && !preparing) player.setVolume(volNow()); };
 if (!IS_IOS) $('vol').onchange = () => { if ($('optDevice').value !== 'sdk') api('/me/player/volume?volume_percent=' + $('vol').value + '&device_id=' + encodeURIComponent(deviceId()), { method:'PUT' }).catch(()=>{}); };
 
 /* ---------- クイズ進行 ---------- */
@@ -494,11 +554,12 @@ function judge(ans, btn){
   $('rMeta').textContent = `${q.album}（${q.date.slice(0,4)}年）`;
   $('rImg').src = q.img; $('rImg').alt = q.album + ' のジャケット';
   $('nextBtn').textContent = qi + 1 >= qs.length ? '結果を見る' : '次へ';
+  if (qs[qi + 1]) setTimeout(() => { if (answered) prepare(qs[qi + 1].uri); }, 600);
   setTimeout(() => { show(['quizCard','revealCard']); $('revealCard').scrollIntoView({ behavior:'smooth', block:'nearest' }); $('nextBtn').focus(); }, btn ? 500 : 0);
 }
-$('fullBtn').onclick = () => playFrom0(qs[qi].uri, null);
+$('fullBtn').onclick = () => { cancelPrepare(); preparedUri = null; playFrom0(qs[qi].uri, null); };
 $('stopBtn').onclick = pause;
-$('nextBtn').onclick = () => { pause(); nextQuestion(false); };
+$('nextBtn').onclick = () => { if (!preparing) pause(); nextQuestion(false); };
 
 function finish(){
   quizActive = false;
@@ -532,6 +593,7 @@ async function afterLogin(){
   refreshDevices();
   ensureCatalog(false);
 }
+$('shareBtn').onclick = async () => { const link = REDIRECT + '?cid=' + store.get('cid'); try { await navigator.clipboard.writeText(link); $('shareBtn').textContent = 'コピーしました'; } catch(e){ say($('connStatus'), link); } };
 $('logoutBtn').onclick = () => { store.del('tok'); store.del('catalog'); location.reload(); };
 
 (async () => {
