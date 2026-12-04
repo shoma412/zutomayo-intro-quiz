@@ -376,7 +376,7 @@ const deviceId = () => $('optDevice').value === 'sdk' ? sdkId : $('optDevice').v
 
 function hideMeta(){ try { if ('mediaSession' in navigator && quizActive) navigator.mediaSession.metadata = new MediaMetadata({ title:'？？？', artist:'イントロクイズ' }); } catch(e){} }
 const useSdk = () => $('optDevice').value === 'sdk' && !!player;
-const volNow = () => (+$('vol').value || 60) / 100;
+const volNow = () => { const v = $('vol'); return v ? (+v.value || 60) / 100 : 1; }; // iPhoneでは音量バーを消しているので常に1
 const nameOf = uri => ((qs.find(t => t.uri === uri) || pool.find(t => t.uri === uri) || {}).name);
 const isTrack = (st, uri) => { const c = st && st.track_window && st.track_window.current_track; return !!c && (c.uri === uri || c.name === nameOf(uri)); };
 const sendPlay = (devId, uri) => api('/me/player/play?device_id=' + encodeURIComponent(devId), { method:'PUT', body:JSON.stringify({ uris:[uri], position_ms:0 }) });
