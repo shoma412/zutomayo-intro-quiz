@@ -206,6 +206,10 @@ $('redir').textContent = REDIRECT;
 $('cid').value = store.get('cid') || '';
 $('copyRedir').onclick = async () => { try { await navigator.clipboard.writeText(REDIRECT); $('copyRedir').textContent = 'コピーしました'; } catch(e){ $('copyRedir').textContent = 'コピーできませんでした'; } };
 
+const IN_APP = /\bLine\/|FBAN|FBAV|Instagram|Twitter|TikTok|BytedanceWebview|KAKAOTALK|Discord/i.test(navigator.userAgent);
+if (IN_APP) {
+  say($('connStatus'), 'アプリ内ブラウザ（LINEなど）では曲を再生できません。右上のメニューから「ブラウザで開く」を選び、SafariかChromeで開いてください。', true);
+}
 if (location.protocol === 'file:') {
   say($('connStatus'), 'ファイルを直接開いています。公開したURL（https://〜）か start_quiz.bat から開いてください。', true);
 }
@@ -345,7 +349,7 @@ async function revive(){
 function initSDK(){
   window.onSpotifyWebPlaybackSDKReady = () => {
     player = new Spotify.Player({ name:'ずとまよイントロクイズ', getOAuthToken: cb => getToken().then(cb), volume:0.6 });
-    player.addListener('ready', ({ device_id }) => { sdkId = device_id; say($('setupStatus'), 'このブラウザで再生できます。'); readyWaiters.splice(0).forEach(f => f(device_id)); });
+    player.addListener('ready', ({ device_id }) => { sdkId = device_id; say($('setupStatus'), 'このブラウザで再生できます。Spotifyアプリは開かずに、このままスタートを押してください。'); readyWaiters.splice(0).forEach(f => f(device_id)); });
     player.addListener('not_ready', () => { sdkId = null; });
     player.addListener('initialization_error', e => say($('setupStatus'), 'ブラウザ再生を初期化できません：' + e.message + '（「再生する場所」で別の端末を選んでください）', true));
     player.addListener('authentication_error', e => say($('setupStatus'), '認証エラー：' + e.message + '（ログインし直してください）', true));
@@ -593,7 +597,7 @@ async function afterLogin(){
   refreshDevices();
   ensureCatalog(false);
 }
-$('shareBtn').onclick = async () => { const link = REDIRECT + '?cid=' + store.get('cid'); try { await navigator.clipboard.writeText(link); $('shareBtn').textContent = 'コピーしました'; } catch(e){ say($('connStatus'), link); } };
+$('shareBtn').onclick = async () => { const link = REDIRECT + '?cid=' + store.get('cid') + '&openExternalBrowser=1'; try { await navigator.clipboard.writeText(link); $('shareBtn').textContent = 'コピーしました'; } catch(e){ say($('connStatus'), link); } };
 $('logoutBtn').onclick = () => { store.del('tok'); store.del('catalog'); location.reload(); };
 
 (async () => {
