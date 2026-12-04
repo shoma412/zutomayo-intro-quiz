@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ずとまよ イントロクイズ</title>
+<title>イントロクイズ（ずとまよ・ミセス）</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700;900&display=swap" rel="stylesheet">
 <style>
@@ -12,6 +12,7 @@
    PICTURE: 中央の大きな再生ボタン＝カセットの窓、まわりに伸びる再生メーター
    COLOUR: 深い夜の藍 / 生成りの白 / 一点だけ朱
    TYPE: Zen Kaku Gothic New、太字は見出しと結果だけ */
+:root[data-artist=mga]{--acc:#8fd14f}
 :root{--bg:#0f0e1c;--panel:#1a1830;--line:#2d2a4a;--ink:#efe9dc;--mute:#a59fb8;--acc:#ff5a4e;--ok:#7fd3a8;--ng:#ff8a80}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Zen Kaku Gothic New",system-ui,sans-serif;overflow-x:clip}
@@ -41,8 +42,17 @@ a{color:#ffb4ad}
 </head>
 <body>
 <div class="wrap">
-<h1>ずとまよ イントロクイズ</h1>
-<p class="sub">ずっと真夜中でいいのに。の全曲から、イントロだけで曲名を当てる。音源はSpotify公式APIで再生します（Premiumが必要）。</p>
+<style>
+.tabs{display:flex;gap:6px;margin:0 0 22px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs button{border:0;border-radius:10px 10px 0 0;background:transparent;color:var(--mute);padding:0 18px;border-bottom:3px solid transparent;flex:none}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--acc);font-weight:700}
+</style>
+<div class="tabs" role="tablist" id="tabs">
+  <button role="tab" data-k="ztmy" aria-selected="true">ずとまよ</button>
+  <button role="tab" data-k="mga" aria-selected="false">ミセス</button>
+</div>
+<h1 id="hTitle">ずとまよ イントロクイズ</h1>
+<p class="sub"><span id="hName">ずっと真夜中でいいのに。</span>の全曲から、イントロだけで曲名を当てる。音源はSpotify公式APIで再生します（Premiumが必要）。</p>
 
 <!-- ===== 接続 ===== -->
 <style>
@@ -187,7 +197,12 @@ td.n{text-align:right;white-space:nowrap}
 
 <script>
 {
-const ARTIST_ID = '38WbKH6oKAZskBhqDFA8Uj'; // ずっと真夜中でいいのに。
+const ARTISTS = {
+  ztmy: { id:'38WbKH6oKAZskBhqDFA8Uj', name:'ずっと真夜中でいいのに。', short:'ずとまよ' },
+  mga:  { id:'4QvgGvpgzgyUOo8Yp8LDm9', name:'Mrs. GREEN APPLE', short:'ミセス' }
+};
+let artistKey = 'ztmy';
+const PLAYER_NAME = 'イントロクイズ';
 const SCOPES = 'streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state';
 const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, '');
 const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -202,7 +217,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const say = (el, msg, err) => { el.textContent = msg; el.classList.toggle('err', !!err); };
 
 $('redir').textContent = REDIRECT;
-{ const qcid = new URLSearchParams(location.search).get('cid'); if (qcid && /^[0-9a-f]{32}$/i.test(qcid)) { store.set('cid', qcid); history.replaceState(null, '', REDIRECT); } }
+{ const qcid = new URLSearchParams(location.search).get('cid'); if (qcid && /^[0-9a-f]{32}$/i.test(qcid)) { store.set('cid', qcid); history.replaceState(null, '', REDIRECT + location.hash); } }
 $('cid').value = store.get('cid') || '';
 $('copyRedir').onclick = async () => { try { await navigator.clipboard.writeText(REDIRECT); $('copyRedir').textContent = 'コピーしました'; } catch(e){ $('copyRedir').textContent = 'コピーできませんでした'; } };
 
@@ -274,9 +289,9 @@ async function fetchAll(url){
   while (url) { const j = await api(url); out.push(...j.items); url = j.next; }
   return out;
 }
-async function loadCatalog(){
+async function loadCatalog(key){
   say($('loadStatus'), 'アルバムとシングルを取得中…');
-  const albums = await fetchAll(`/artists/${ARTIST_ID}/albums?include_groups=album,single&market=from_token&limit=10`);
+  const albums = await fetchAll(`/artists/${ARTISTS[key].id}/albums?include_groups=album,single&market=from_token&limit=10`);
   const raw = [];
   let i = 0;
   for (const al of albums) {
@@ -289,7 +304,7 @@ async function loadCatalog(){
     }
   }
   const cat = { at:Date.now(), raw };
-  store.set('catalog', cat);
+  store.set('catalog_' + key, cat);
   return cat;
 }
 function buildPool(raw){
@@ -316,9 +331,10 @@ function refreshPool(){
   $('startBtn').disabled = pool.length < 4;
 }
 async function ensureCatalog(force){
-  catalog = force ? null : store.get('catalog');
+  catalog = force ? null : store.get('catalog_' + artistKey);
+  const forKey = artistKey;
   if (!catalog) {
-    try { catalog = await loadCatalog(); }
+    try { const c = await loadCatalog(forKey); if (forKey !== artistKey) return; catalog = c; }
     catch(e) { say($('loadStatus'), '曲リストを取得できませんでした：' + e.message, true); return; }
   }
   const d = new Date(catalog.at);
@@ -348,7 +364,7 @@ async function revive(){
 }
 function initSDK(){
   window.onSpotifyWebPlaybackSDKReady = () => {
-    player = new Spotify.Player({ name:'ずとまよイントロクイズ', getOAuthToken: cb => getToken().then(cb), volume:0.6 });
+    player = new Spotify.Player({ name:PLAYER_NAME, getOAuthToken: cb => getToken().then(cb), volume:0.6 });
     player.addListener('ready', ({ device_id }) => { sdkId = device_id; say($('setupStatus'), 'このブラウザで再生できます。Spotifyアプリは開かずに、このままスタートを押してください。'); readyWaiters.splice(0).forEach(f => f(device_id)); });
     player.addListener('not_ready', () => { sdkId = null; });
     player.addListener('initialization_error', e => say($('setupStatus'), 'ブラウザ再生を初期化できません：' + e.message + '（「再生する場所」で別の端末を選んでください）', true));
@@ -367,7 +383,7 @@ async function refreshDevices(){
   const sel = $('optDevice'), keep = sel.value;
   try {
     const j = await api('/me/player/devices');
-    sel.innerHTML = '<option value="sdk">このブラウザ</option>' + j.devices.filter(d => d.id && d.name !== 'ずとまよイントロクイズ').map(d => `<option value="${esc(d.id)}">${esc(d.name)}（${esc(d.type)}）</option>`).join('');
+    sel.innerHTML = '<option value="sdk">このブラウザ</option>' + j.devices.filter(d => d.id && d.name !== PLAYER_NAME).map(d => `<option value="${esc(d.id)}">${esc(d.name)}（${esc(d.type)}）</option>`).join('');
     if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
   } catch(e) { say($('setupStatus'), '端末一覧を取得できませんでした：' + e.message, true); }
 }
@@ -587,8 +603,30 @@ document.addEventListener('keydown', e => {
   if (e.key >= '1' && e.key <= '4' && $('optMode').value === 'choice' && !answered) { const b = $('answerChoice').querySelectorAll('button')[+e.key - 1]; if (b) b.click(); }
 });
 
+/* ---------- アーティスト切り替え ---------- */
+let loggedIn = false;
+function setArtist(k, load){
+  if (!ARTISTS[k]) k = 'ztmy';
+  if (quizActive) { quizActive = false; pause(); }
+  cancelPrepare(); preparedUri = null;
+  artistKey = k; store.set('artist', k);
+  document.documentElement.dataset.artist = k;
+  for (const b of $('tabs').querySelectorAll('button')) b.setAttribute('aria-selected', b.dataset.k === k ? 'true' : 'false');
+  $('hTitle').textContent = ARTISTS[k].short + ' イントロクイズ';
+  $('hName').textContent = ARTISTS[k].name;
+  document.title = ARTISTS[k].short + ' イントロクイズ';
+  if (location.hash !== '#' + k) history.replaceState(null, '', location.pathname + location.search + '#' + k);
+  catalog = null; pool = [];
+  $('nTracks').textContent = '–'; $('trackList').innerHTML = ''; $('startBtn').disabled = true;
+  if (loggedIn) { show('setupCard'); if (load) ensureCatalog(false); }
+}
+$('tabs').onclick = e => { const b = e.target.closest('button[data-k]'); if (b && b.dataset.k !== artistKey) setArtist(b.dataset.k, true); };
+window.addEventListener('hashchange', () => { const k = location.hash.slice(1); if (ARTISTS[k] && k !== artistKey) setArtist(k, true); });
+setArtist(ARTISTS[location.hash.slice(1)] ? location.hash.slice(1) : (store.get('artist') || 'ztmy'), false);
+
 /* ---------- 起動 ---------- */
 async function afterLogin(){
+  loggedIn = true;
   $('loginBox').classList.add('hide'); $('loggedBox').classList.remove('hide');
   $('setupCard').classList.remove('hide');
   try { const me = await api('/me'); $('meName').textContent = '（' + (me.display_name || me.id) + '）'; }
@@ -597,16 +635,16 @@ async function afterLogin(){
   refreshDevices();
   ensureCatalog(false);
 }
-$('shareBtn').onclick = async () => { const link = REDIRECT + '?cid=' + store.get('cid') + '&openExternalBrowser=1'; try { await navigator.clipboard.writeText(link); $('shareBtn').textContent = 'コピーしました'; } catch(e){ say($('connStatus'), link); } };
-$('logoutBtn').onclick = () => { store.del('tok'); store.del('catalog'); location.reload(); };
+$('shareBtn').onclick = async () => { const link = REDIRECT + '?cid=' + store.get('cid') + '&openExternalBrowser=1#' + artistKey; try { await navigator.clipboard.writeText(link); $('shareBtn').textContent = 'コピーしました'; } catch(e){ say($('connStatus'), link); } };
+$('logoutBtn').onclick = () => { store.del('tok'); for (const k in ARTISTS) store.del('catalog_' + k); location.reload(); };
 
 (async () => {
   const q = new URLSearchParams(location.search);
-  if (q.get('error')) { say($('connStatus'), 'ログインが中止されました：' + q.get('error'), true); history.replaceState(null, '', REDIRECT); }
+  if (q.get('error')) { say($('connStatus'), 'ログインが中止されました：' + q.get('error'), true); history.replaceState(null, '', REDIRECT + location.hash); }
   if (q.get('code')) {
     try { await tokenRequest({ grant_type:'authorization_code', code:q.get('code'), redirect_uri:REDIRECT, client_id:store.get('cid'), code_verifier:store.get('verifier') }); }
     catch(e) { say($('connStatus'), 'ログインに失敗しました：' + e.message, true); }
-    history.replaceState(null, '', REDIRECT);
+    history.replaceState(null, '', REDIRECT + location.hash);
   }
   if (store.get('tok')) afterLogin();
 })();

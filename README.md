@@ -1,6 +1,6 @@
 # ずとまよ イントロクイズ
 
-ずっと真夜中でいいのに。の全曲から、イントロだけで曲名を当てるクイズ。
+ずっと真夜中でいいのに。／Mrs. GREEN APPLE の全曲から、イントロだけで曲名を当てるクイズ（上のタブで切り替え）。
 曲リストの取得と再生には Spotify Web API / Web Playback SDK を使います（Spotify Premium が必要）。
 
 遊ぶ: https://shoma412.github.io/zutomayo-intro-quiz/
