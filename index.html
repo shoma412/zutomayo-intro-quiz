@@ -260,13 +260,19 @@ async function getToken(){
   if (Date.now() > t.exp) t = await tokenRequest({ grant_type:'refresh_token', refresh_token:t.refresh, client_id:store.get('cid') });
   return t.access;
 }
+let onRateWait = null;
 async function api(path, opt = {}, retry = 0){
   const tk = await getToken();
   if (!tk) throw new Error('未ログイン');
   const url = path.startsWith('http') ? path : 'https://api.spotify.com/v1' + path;
   const r = await fetch(url, { ...opt, headers:{ Authorization:'Bearer ' + tk, ...(opt.body ? {'Content-Type':'application/json'} : {}) } });
   if (r.status === 401 && retry < 1) { const t = store.get('tok'); if (t) { t.exp = 0; store.set('tok', t); } return api(path, opt, retry + 1); }
-  if (r.status === 429 && retry < 5) { await sleep((+r.headers.get('Retry-After') || 2) * 1000); return api(path, opt, retry + 1); }
+  if (r.status === 429) {
+    const wait = +r.headers.get('Retry-After') || 3;
+    if (wait > 60 || retry >= 4) { const e = new Error('Spotifyの回数制限に当たりました'); e.rate = wait; throw e; }
+    if (onRateWait) onRateWait(wait);
+    await sleep(wait * 1000 + 300); return api(path, opt, retry + 1);
+  }
   if (r.status === 204 || r.status === 202) return null;
   const txt = await r.text();
   let j = null; try { j = txt ? JSON.parse(txt) : null; } catch(e){}
@@ -289,22 +295,40 @@ async function fetchAll(url){
   while (url) { const j = await api(url); out.push(...j.items); url = j.next; }
   return out;
 }
+// 曲数の多いアーティストでも止まらないよう、少し間隔をあけて取得し、途中まで取れた分は保存して続きから再開する
 async function loadCatalog(key){
-  say($('loadStatus'), 'アルバムとシングルを取得中…');
-  const albums = await fetchAll(`/artists/${ARTISTS[key].id}/albums?include_groups=album,single&market=from_token&limit=10`);
-  const raw = [];
-  let i = 0;
-  for (const al of albums) {
-    i++;
-    say($('loadStatus'), `収録曲を取得中… ${i} / ${albums.length}（${al.name}）`);
-    const tracks = await fetchAll(`/albums/${al.id}/tracks?market=from_token&limit=50`);
-    for (const t of tracks) {
-      if (t.is_playable === false) continue;
-      raw.push({ uri:t.uri, name:t.name, ms:t.duration_ms, album:al.name, date:al.release_date || '', img:(al.images && al.images[0] && al.images[0].url) || '' });
+  const pk = 'partial_' + key;
+  let part = store.get(pk);
+  if (!part || Date.now() - part.at > 86400000) part = { at:Date.now(), albums:null, done:[], raw:[] };
+  onRateWait = w => say($('loadStatus'), `Spotifyの回数制限のため ${w}秒待っています…（このままお待ちください）`);
+  try {
+    if (!part.albums) {
+      say($('loadStatus'), 'アルバムとシングルの一覧を取得中…');
+      const albums = await fetchAll(`/artists/${ARTISTS[key].id}/albums?include_groups=album,single&market=from_token&limit=10`);
+      part.albums = albums.map(al => ({ id:al.id, name:al.name, date:al.release_date || '', img:(al.images && al.images[0] && al.images[0].url) || '' }));
+      store.set(pk, part);
     }
-  }
-  const cat = { at:Date.now(), raw };
+    const done = new Set(part.done);
+    for (const al of part.albums) {
+      if (done.has(al.id)) continue;
+      say($('loadStatus'), `収録曲を取得中… ${done.size + 1} / ${part.albums.length}（${al.name}）`);
+      const tracks = await fetchAll(`/albums/${al.id}/tracks?market=from_token&limit=50`);
+      for (const t of tracks) {
+        if (t.is_playable === false) continue;
+        part.raw.push({ uri:t.uri, name:t.name, ms:t.duration_ms, album:al.name, date:al.date, img:al.img });
+      }
+      done.add(al.id); part.done = [...done];
+      store.set(pk, part);
+      await sleep(120);
+    }
+  } catch(e) {
+    store.set(pk, part);
+    if (e.rate) throw new Error(`Spotifyの回数制限に当たりました。約${Math.ceil(e.rate / 60)}分後に「Spotifyから取り直す」を押すと続きから取得します（${part.done.length} / ${part.albums ? part.albums.length : '?'} 取得済み）`);
+    throw new Error(e.message + `（「Spotifyから取り直す」で続きから再開できます。${part.done.length} / ${part.albums ? part.albums.length : '?'} 取得済み）`);
+  } finally { onRateWait = null; }
+  const cat = { at:Date.now(), raw:part.raw };
   store.set('catalog_' + key, cat);
+  store.del(pk);
   return cat;
 }
 function buildPool(raw){
@@ -335,7 +359,7 @@ async function ensureCatalog(force){
   const forKey = artistKey;
   if (!catalog) {
     try { const c = await loadCatalog(forKey); if (forKey !== artistKey) return; catalog = c; }
-    catch(e) { say($('loadStatus'), '曲リストを取得できませんでした：' + e.message, true); return; }
+    catch(e) { if (forKey === artistKey) say($('loadStatus'), '曲リストを取得できませんでした：' + e.message, true); return; }
   }
   const d = new Date(catalog.at);
   say($('loadStatus'), `Spotifyから ${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')} に取得（新曲が出たら「取り直す」を押してください）`);
