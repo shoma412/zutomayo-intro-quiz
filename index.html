@@ -325,10 +325,25 @@ $('optVariant').onchange = $('optShort').onchange = refreshPool;
 
 /* ---------- 再生（Web Playback SDK / Spotify Connect） ---------- */
 let player = null, sdkId = null, stopTimer = null, playToken = 0;
+const readyWaiters = [];
+const waitReady = ms => new Promise(res => { readyWaiters.push(res); setTimeout(() => res(null), ms); });
+// スマホでブラウザを裏に回すと再生端末が消えるので、つなぎ直してこのブラウザへ再生先を移す
+async function revive(){
+  say($('quizStatus'), '再生端末をつなぎ直しています…');
+  try { player.disconnect(); } catch(e){}
+  sdkId = null;
+  const w = waitReady(8000);
+  await player.connect();
+  const id = await w;
+  if (!id) throw new Error('つなぎ直せませんでした');
+  await api('/me/player', { method:'PUT', body:JSON.stringify({ device_ids:[id], play:false }) });
+  await sleep(700);
+  return id;
+}
 function initSDK(){
   window.onSpotifyWebPlaybackSDKReady = () => {
     player = new Spotify.Player({ name:'ずとまよイントロクイズ', getOAuthToken: cb => getToken().then(cb), volume:0.6 });
-    player.addListener('ready', ({ device_id }) => { sdkId = device_id; say($('setupStatus'), 'このブラウザで再生できます。'); });
+    player.addListener('ready', ({ device_id }) => { sdkId = device_id; say($('setupStatus'), 'このブラウザで再生できます。'); readyWaiters.splice(0).forEach(f => f(device_id)); });
     player.addListener('not_ready', () => { sdkId = null; });
     player.addListener('initialization_error', e => say($('setupStatus'), 'ブラウザ再生を初期化できません：' + e.message + '（「再生する場所」で別の端末を選んでください）', true));
     player.addListener('authentication_error', e => say($('setupStatus'), '認証エラー：' + e.message + '（ログインし直してください）', true));
@@ -370,12 +385,13 @@ async function playFrom0(uri, sec){
   let prevPos = 0;
   if (useSdk) { try { const st0 = await player.getCurrentState(); if (st0 && st0.track_window.current_track && st0.track_window.current_track.uri === uri) prevPos = st0.position; } catch(e){} }
   say($('quizStatus'), '読み込み中…');
-  const send = () => api('/me/player/play?device_id=' + encodeURIComponent(id), { method:'PUT', body:JSON.stringify({ uris:[uri], position_ms:0 }) });
-  try { await send(); }
+  const send = devId => api('/me/player/play?device_id=' + encodeURIComponent(devId), { method:'PUT', body:JSON.stringify({ uris:[uri], position_ms:0 }) });
+  try { await send(id); }
   catch(e) {
-    // スマホでブラウザの再生端末が切れていることがあるので、つなぎ直して1回だけやり直す
-    if (useSdk) { try { await player.connect(); await sleep(1500); await send(); } catch(e2) { say($('quizStatus'), '再生できませんでした：' + e2.message + '（もう一度押すか、設定で再生先をSpotifyアプリに変えてください）', true); return; } }
-    else { say($('quizStatus'), '再生できませんでした：' + e.message, true); return; }
+    if (useSdk) {
+      try { const nid = await revive(); if (my !== playToken) return; player.activateElement && player.activateElement(); await send(nid); }
+      catch(e2) { say($('quizStatus'), '再生できませんでした：' + e2.message + '。ページを再読み込みするか、設定で再生先をSpotifyアプリに変えてください。', true); return; }
+    } else { say($('quizStatus'), '再生できませんでした：' + e.message + '（Spotifyアプリを開いてから「再生先を更新」を押してください）', true); return; }
   }
   if (my !== playToken) return;
   let pos = 0, started = !useSdk;
