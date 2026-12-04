@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ずとまよ イントロクイズ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 深夜ラジオの投稿コーナー。静かで、少しいたずらっぽい
+   IDEA: 夜中の部屋で鳴るカセットデッキ
+   PICTURE: 中央の大きな再生ボタン＝カセットの窓、まわりに伸びる再生メーター
+   COLOUR: 深い夜の藍 / 生成りの白 / 一点だけ朱
+   TYPE: Zen Kaku Gothic New、太字は見出しと結果だけ */
+:root{--bg:#0f0e1c;--panel:#1a1830;--line:#2d2a4a;--ink:#efe9dc;--mute:#a59fb8;--acc:#ff5a4e;--ok:#7fd3a8;--ng:#ff8a80}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Zen Kaku Gothic New",system-ui,sans-serif;overflow-x:clip}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.wrap{max-width:860px;margin:0 auto;padding:clamp(20px,4vw,48px) max(4vw,16px)}
+h1{font-size:clamp(28px,5vw,44px);line-height:1.1;margin:0 0 4px;font-weight:900;text-wrap:balance}
+h2{font-size:20px;margin:0 0 12px}
+.sub{color:var(--mute);margin:0 0 28px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:clamp(16px,3vw,28px);margin-bottom:20px}
+button,select,input{font:inherit;color:inherit}
+button{min-height:44px;padding:0 18px;border-radius:999px;border:1px solid var(--line);background:#24213f;cursor:pointer}
+button:hover:not(:disabled){border-color:var(--mute)}
+button:disabled{opacity:.4;cursor:default}
+button.pri{background:var(--acc);border-color:var(--acc);color:#1a0d0b;font-weight:700}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+input[type=text],select{min-height:44px;border-radius:10px;border:1px solid var(--line);background:#12111f;padding:0 12px;font-size:16px;width:100%}
+label{display:block;font-size:14px;color:var(--mute);margin-bottom:6px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:14px}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:14px;overflow-wrap:anywhere;background:#12111f;padding:8px 10px;border-radius:8px;border:1px solid var(--line)}
+.status{font-size:14px;color:var(--mute);margin-top:10px;min-height:1.6em}
+.status.err{color:var(--ng)}
+ol.steps{padding-left:1.3em;margin:8px 0 0}ol.steps li{margin:4px 0}
+a{color:#ffb4ad}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>ずとまよ イントロクイズ</h1>
+<p class="sub">ずっと真夜中でいいのに。の全曲から、イントロだけで曲名を当てる。音源はSpotify公式APIで再生します（Premiumが必要）。</p>
+
+<!-- ===== 接続 ===== -->
+<style>
+details summary{cursor:pointer;color:var(--mute);font-size:15px;min-height:32px}
+.conn-ok{color:var(--ok);font-weight:700}
+</style>
+<section class="card" id="connCard">
+  <h2>1. Spotifyにつなぐ</h2>
+  <div id="loginBox">
+    <label for="cid">Client ID</label>
+    <div class="row"><input type="text" id="cid" placeholder="32文字の英数字" autocomplete="off" style="flex:1 1 260px"><button class="pri" id="loginBtn">ログイン</button></div>
+    <details style="margin-top:14px">
+      <summary>Client IDの取り方（最初の1回だけ）</summary>
+      <ol class="steps">
+        <li><a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a> にSpotifyアカウントでログイン</li>
+        <li>「Create app」。名前と説明は何でもよい</li>
+        <li>Redirect URIs に下の文字列をそのまま追加<div class="mono" id="redir"></div><button id="copyRedir" style="margin-top:6px">コピー</button></li>
+        <li>「Which API/SDKs are you planning to use?」で <b>Web API</b> と <b>Web Playback SDK</b> にチェックして保存</li>
+        <li>アプリの Settings にある Client ID をここに貼る</li>
+        <li>自分以外が使うときは、Settings → User Management にその人のSpotifyのメールアドレスを追加（5人まで）</li>
+      </ol>
+    </details>
+  </div>
+  <div id="loggedBox" class="hide">
+    <p style="margin:0 0 10px"><span class="conn-ok">接続済み</span> <span id="meName"></span></p>
+    <div class="row"><button id="logoutBtn">ログアウト</button></div>
+  </div>
+  <div class="status" id="connStatus"></div>
+</section>
+
+<!-- ===== 曲リストと設定 ===== -->
+<style>
+.chk{display:flex;gap:8px;align-items:center;min-height:44px;color:var(--ink);font-size:15px;margin:0;cursor:pointer}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+.big-n{font-size:40px;font-weight:900;line-height:1}
+#trackList{max-height:320px;overflow:auto;margin-top:12px;font-size:14px;columns:2 220px;column-gap:24px}
+#trackList div{break-inside:avoid;padding:2px 0;color:var(--mute)}
+#trackList b{color:var(--ink);font-weight:400}
+</style>
+<section class="card hide" id="setupCard">
+  <h2>2. 曲リストと出題設定</h2>
+  <div class="row" style="justify-content:space-between;align-items:flex-end">
+    <div><div class="big-n" id="nTracks">–</div><div style="color:var(--mute);font-size:14px">曲（重複を除いた数）</div></div>
+    <div class="row"><button id="reloadBtn">Spotifyから取り直す</button><button id="showListBtn">一覧を見る</button></div>
+  </div>
+  <div class="status" id="loadStatus"></div>
+  <div id="trackList" class="hide"></div>
+  <hr style="border:0;border-top:1px solid var(--line);margin:20px 0">
+  <div class="grid">
+    <div><label for="optCount">問題数</label><select id="optCount"><option value="10">10問</option><option value="20" selected>20問</option><option value="30">30問</option><option value="0">全曲</option></select></div>
+    <div><label for="optBase">最初に流す長さ</label><select id="optBase"><option value="0.5">0.5秒</option><option value="1" selected>1秒</option><option value="2">2秒</option><option value="3">3秒</option></select></div>
+    <div><label for="optMode">答え方</label><select id="optMode"><option value="choice">4択</option><option value="input">曲名を入力</option></select></div>
+    <div><label for="optDevice">再生する場所</label><select id="optDevice"><option value="sdk">このブラウザ</option></select></div>
+  </div>
+  <label class="chk" style="margin-top:8px"><input type="checkbox" id="optVariant" checked>ライブ・リミックス・Instrumentalなどの別バージョンを除く</label>
+  <label class="chk"><input type="checkbox" id="optShort">1分未満の曲（インスト小品など）を除く</label>
+  <div class="row" style="margin-top:12px"><button class="pri" id="startBtn" disabled>スタート</button><button id="devRefresh">再生先を更新</button></div>
+  <div class="status" id="setupStatus"></div>
+</section>
+
+<!-- ===== クイズ ===== -->
+<style>
+.qhead{display:flex;justify-content:space-between;color:var(--mute);font-size:15px;margin-bottom:18px}
+.deck{display:grid;grid-template-columns:auto minmax(0,1fr);gap:clamp(16px,4vw,36px);align-items:center}
+.reel{width:clamp(130px,26vw,180px);aspect-ratio:1;border-radius:50%;border:none;background:radial-gradient(circle at 50% 50%,var(--bg) 0 18%,#2a2650 19% 21%,#1d1a38 22% 60%,#2a2650 61% 63%,#14122a 64%);display:grid;place-items:center;position:relative;padding:0;box-shadow:0 0 0 6px #24213f,0 12px 40px #0008}
+.reel::after{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--acc) var(--p,0%),transparent 0);-webkit-mask:radial-gradient(circle,transparent 66%,#000 67% 71%,transparent 72%);mask:radial-gradient(circle,transparent 66%,#000 67% 71%,transparent 72%)}
+.reel svg{width:34%;height:34%;fill:var(--ink)}
+.reel.playing{animation:spin 2.4s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.len{font-size:clamp(34px,6vw,52px);font-weight:900;line-height:1}
+.stages{display:flex;gap:6px;margin:12px 0}
+.stages i{flex:1;height:8px;border-radius:4px;background:var(--line)}
+.stages i.on{background:var(--acc)}
+.choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;margin-top:20px}
+.choices button{border-radius:12px;min-height:56px;text-align:left;padding:10px 16px;line-height:1.35}
+.choices button.ok{background:#1f4a37;border-color:var(--ok)}
+.choices button.ng{background:#4a2020;border-color:var(--ng)}
+@media(max-width:560px){.deck{grid-template-columns:1fr;justify-items:center;text-align:center}.stages{justify-content:center}.deck .row{justify-content:center}}
+</style>
+<section class="card hide" id="quizCard">
+  <div class="qhead"><span id="qNo">第1問</span><span id="qScore">0点</span></div>
+  <div class="deck">
+    <button class="reel" id="reel" aria-label="再生"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg></button>
+    <div>
+      <div class="len"><span id="lenNow">1</span><small style="font-size:.45em">秒</small></div>
+      <div class="stages" id="stages"></div>
+      <div style="color:var(--mute);font-size:14px" id="ptsNote">この長さで正解すると 5点</div>
+      <div class="row" style="margin-top:12px"><button id="moreBtn">もう少し聴く</button><button id="replayBtn">もう一度</button><button id="passBtn">パス</button></div>
+    </div>
+  </div>
+  <div id="answerChoice" class="choices"></div>
+  <form id="answerInput" class="row hide" style="margin-top:20px" autocomplete="off">
+    <input type="text" id="ansText" list="titleList" placeholder="曲名（候補が出ます）" style="flex:1 1 260px">
+    <datalist id="titleList"></datalist>
+    <button class="pri" type="submit">回答</button>
+  </form>
+  <div class="row" style="margin-top:18px"><label for="vol" style="margin:0">音量</label><input type="range" id="vol" min="0" max="100" value="60" style="flex:0 1 200px;accent-color:var(--acc)"></div>
+  <div class="status" id="quizStatus"></div>
+</section>
+
+<!-- ===== 正解表示 ===== -->
+<style>
+.reveal{display:grid;grid-template-columns:clamp(110px,22vw,160px) minmax(0,1fr);gap:20px;align-items:center}
+.reveal img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;background:var(--line)}
+.verdict{font-size:22px;font-weight:900;margin:0 0 4px}
+.verdict.ok{color:var(--ok)}.verdict.ng{color:var(--ng)}
+.rtitle{font-size:clamp(22px,4vw,30px);font-weight:900;line-height:1.2;margin:0 0 6px}
+@media(max-width:480px){.reveal{grid-template-columns:1fr}.reveal img{max-width:200px}}
+</style>
+<section class="card hide" id="revealCard">
+  <div class="reveal">
+    <img id="rImg" alt="">
+    <div>
+      <p class="verdict" id="rVerdict"></p>
+      <p class="rtitle" id="rTitle"></p>
+      <div style="color:var(--mute);font-size:15px" id="rMeta"></div>
+      <div class="row" style="margin-top:14px"><button id="fullBtn">続きを聴く</button><button id="stopBtn">止める</button><button class="pri" id="nextBtn">次へ</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 結果 ===== -->
+<style>
+.total{font-size:clamp(44px,9vw,72px);font-weight:900;line-height:1;color:var(--acc)}
+table{width:100%;border-collapse:collapse;font-size:15px;margin-top:16px}
+td,th{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--mute);font-weight:400;font-size:13px}
+td.n{text-align:right;white-space:nowrap}
+</style>
+<section class="card hide" id="resultCard">
+  <h2>結果</h2>
+  <div class="total" id="tScore"></div>
+  <div style="color:var(--mute)" id="tSub"></div>
+  <div style="overflow-x:auto"><table><thead><tr><th>#</th><th>曲名</th><th>正解した長さ</th><th class="n">点</th></tr></thead><tbody id="tBody"></tbody></table></div>
+  <div class="row" style="margin-top:18px"><button class="pri" id="againBtn">もう一回</button><button id="backBtn">設定に戻る</button></div>
+</section>
+
+<p style="color:var(--mute);font-size:13px">再生中、ロック画面・通知・WindowsのメディアオーバーレイやSpotifyアプリに曲名が出ることがあります。答えを見ないよう気をつけてください。</p>
+</div>
+
+<script>
+{
+const ARTIST_ID = '38WbKH6oKAZskBhqDFA8Uj'; // ずっと真夜中でいいのに。
+const SCOPES = 'streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state';
+const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, '');
+const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const $ = id => document.getElementById(id);
+const store = {
+  get(k){ try { return JSON.parse(localStorage.getItem('ztmy_' + k)); } catch(e){ return null; } },
+  set(k,v){ try { localStorage.setItem('ztmy_' + k, JSON.stringify(v)); } catch(e){} },
+  del(k){ try { localStorage.removeItem('ztmy_' + k); } catch(e){} }
+};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const say = (el, msg, err) => { el.textContent = msg; el.classList.toggle('err', !!err); };
+
+$('redir').textContent = REDIRECT;
+$('cid').value = store.get('cid') || '';
+$('copyRedir').onclick = async () => { try { await navigator.clipboard.writeText(REDIRECT); $('copyRedir').textContent = 'コピーしました'; } catch(e){ $('copyRedir').textContent = 'コピーできませんでした'; } };
+
+if (location.protocol === 'file:') {
+  say($('connStatus'), 'ファイルを直接開いています。公開したURL（https://〜）か start_quiz.bat から開いてください。', true);
+}
+
+/* ---------- 認証（PKCE） ---------- */
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+function randStr(n){ const a = new Uint8Array(n); crypto.getRandomValues(a); return Array.from(a, x => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'[x % 62]).join(''); }
+
+$('loginBtn').onclick = async () => {
+  const cid = $('cid').value.trim();
+  if (!/^[0-9a-f]{32}$/i.test(cid)) { say($('connStatus'), 'Client IDは32文字の英数字です。', true); return; }
+  if (!window.crypto || !crypto.subtle) { say($('connStatus'), 'このページは https:// か http://127.0.0.1 のアドレスで開いてください。', true); return; }
+  store.set('cid', cid);
+  const verifier = randStr(64);
+  store.set('verifier', verifier);
+  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  const p = new URLSearchParams({ response_type:'code', client_id:cid, scope:SCOPES, code_challenge_method:'S256', code_challenge:challenge, redirect_uri:REDIRECT });
+  location.href = 'https://accounts.spotify.com/authorize?' + p;
+};
+
+async function tokenRequest(params){
+  const r = await fetch('https://accounts.spotify.com/api/token', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams(params) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error_description || j.error || ('token ' + r.status));
+  const prev = store.get('tok') || {};
+  const tok = { access:j.access_token, refresh:j.refresh_token || prev.refresh, exp:Date.now() + (j.expires_in - 60) * 1000 };
+  store.set('tok', tok);
+  return tok;
+}
+async function getToken(){
+  let t = store.get('tok');
+  if (!t) return null;
+  if (Date.now() > t.exp) t = await tokenRequest({ grant_type:'refresh_token', refresh_token:t.refresh, client_id:store.get('cid') });
+  return t.access;
+}
+async function api(path, opt = {}, retry = 0){
+  const tk = await getToken();
+  if (!tk) throw new Error('未ログイン');
+  const url = path.startsWith('http') ? path : 'https://api.spotify.com/v1' + path;
+  const r = await fetch(url, { ...opt, headers:{ Authorization:'Bearer ' + tk, ...(opt.body ? {'Content-Type':'application/json'} : {}) } });
+  if (r.status === 401 && retry < 1) { const t = store.get('tok'); if (t) { t.exp = 0; store.set('tok', t); } return api(path, opt, retry + 1); }
+  if (r.status === 429 && retry < 5) { await sleep((+r.headers.get('Retry-After') || 2) * 1000); return api(path, opt, retry + 1); }
+  if (r.status === 204 || r.status === 202) return null;
+  const txt = await r.text();
+  let j = null; try { j = txt ? JSON.parse(txt) : null; } catch(e){}
+  if (!r.ok) throw new Error((j && j.error && (j.error.message || j.error)) || ('HTTP ' + r.status));
+  return j;
+}
+
+/* ---------- 曲リスト取得 ---------- */
+const VARIANT = /(live|remix|\bmix\b|inst\.?\b|instrumental|off ?vocal|acoustic|\bver\.?\b|version|\bedit\b|demo|karaoke|sped ?up|slowed|remaster|ライブ|リミックス|カラオケ|インスト)/i;
+function splitTitle(name){
+  let base = name.normalize('NFKC'), variant = false;
+  base = base.replace(/\s*[\(\[（【]([^\)\]）】]*)[\)\]）】]/g, (m, inner) => { if (VARIANT.test(inner)) { variant = true; return ''; } return m; });
+  base = base.replace(/\s+[-–—]\s+(.+)$/, (m, tail) => { if (VARIANT.test(tail)) { variant = true; return ''; } return m; });
+  return { base:base.trim(), variant };
+}
+const keyOf = s => s.normalize('NFKC').toLowerCase().replace(/[\s　・.,、。!！?？'"’「」『』\-–—~〜_:：;；\/]/g, '');
+
+async function fetchAll(url){
+  const out = [];
+  while (url) { const j = await api(url); out.push(...j.items); url = j.next; }
+  return out;
+}
+async function loadCatalog(){
+  say($('loadStatus'), 'アルバムとシングルを取得中…');
+  const albums = await fetchAll(`/artists/${ARTIST_ID}/albums?include_groups=album,single&market=from_token&limit=10`);
+  const raw = [];
+  let i = 0;
+  for (const al of albums) {
+    i++;
+    say($('loadStatus'), `収録曲を取得中… ${i} / ${albums.length}（${al.name}）`);
+    const tracks = await fetchAll(`/albums/${al.id}/tracks?market=from_token&limit=50`);
+    for (const t of tracks) {
+      if (t.is_playable === false) continue;
+      raw.push({ uri:t.uri, name:t.name, ms:t.duration_ms, album:al.name, date:al.release_date || '', img:(al.images && al.images[0] && al.images[0].url) || '' });
+    }
+  }
+  const cat = { at:Date.now(), raw };
+  store.set('catalog', cat);
+  return cat;
+}
+function buildPool(raw){
+  const dropVar = $('optVariant').checked, dropShort = $('optShort').checked;
+  const map = new Map();
+  for (const t of raw) {
+    const { base, variant } = splitTitle(t.name);
+    if (dropVar && variant) continue;
+    if (dropShort && t.ms < 60000) continue;
+    const k = keyOf(base);
+    if (!k) continue;
+    const cur = map.get(k);
+    if (!cur || t.date < cur.date) map.set(k, { ...t, title: dropVar ? base : t.name });
+  }
+  return [...map.values()].sort((a,b) => a.date.localeCompare(b.date));
+}
+let catalog = null, pool = [];
+function refreshPool(){
+  if (!catalog) return;
+  pool = buildPool(catalog.raw);
+  $('nTracks').textContent = pool.length;
+  $('trackList').innerHTML = pool.map(t => `<div><b>${esc(t.title)}</b> ${esc(t.date.slice(0,4))}</div>`).join('');
+  $('titleList').innerHTML = pool.map(t => `<option value="${esc(t.title)}">`).join('');
+  $('startBtn').disabled = pool.length < 4;
+}
+async function ensureCatalog(force){
+  catalog = force ? null : store.get('catalog');
+  if (!catalog) {
+    try { catalog = await loadCatalog(); }
+    catch(e) { say($('loadStatus'), '曲リストを取得できませんでした：' + e.message, true); return; }
+  }
+  const d = new Date(catalog.at);
+  say($('loadStatus'), `Spotifyから ${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')} に取得（新曲が出たら「取り直す」を押してください）`);
+  refreshPool();
+}
+$('reloadBtn').onclick = () => ensureCatalog(true);
+$('showListBtn').onclick = () => $('trackList').classList.toggle('hide');
+$('optVariant').onchange = $('optShort').onchange = refreshPool;
+
+/* ---------- 再生（Web Playback SDK / Spotify Connect） ---------- */
+let player = null, sdkId = null, stopTimer = null, playToken = 0;
+function initSDK(){
+  window.onSpotifyWebPlaybackSDKReady = () => {
+    player = new Spotify.Player({ name:'ずとまよイントロクイズ', getOAuthToken: cb => getToken().then(cb), volume:0.6 });
+    player.addListener('ready', ({ device_id }) => { sdkId = device_id; say($('setupStatus'), 'このブラウザで再生できます。'); });
+    player.addListener('not_ready', () => { sdkId = null; });
+    player.addListener('initialization_error', e => say($('setupStatus'), 'ブラウザ再生を初期化できません：' + e.message + '（「再生する場所」で別の端末を選んでください）', true));
+    player.addListener('authentication_error', e => say($('setupStatus'), '認証エラー：' + e.message + '（ログインし直してください）', true));
+    player.addListener('account_error', () => say($('setupStatus'), 'ブラウザ再生にはSpotify Premiumが必要です。', true));
+    player.addListener('playback_error', e => say($('quizStatus'), '再生エラー：' + e.message, true));
+    player.connect();
+    setTimeout(() => { if (!sdkId) { say($('setupStatus'), 'このブラウザでは再生の準備ができませんでした。Spotifyアプリを開いてから「再生先を更新」を押し、「再生する場所」でそのスマホ（またはPC）を選んでください。', true); refreshDevices(); } }, 10000);
+  };
+  const s = document.createElement('script');
+  s.src = 'https://sdk.scdn.co/spotify-player.js';
+  document.head.appendChild(s);
+}
+async function refreshDevices(){
+  const sel = $('optDevice'), keep = sel.value;
+  try {
+    const j = await api('/me/player/devices');
+    sel.innerHTML = '<option value="sdk">このブラウザ</option>' + j.devices.filter(d => d.id && d.name !== 'ずとまよイントロクイズ').map(d => `<option value="${esc(d.id)}">${esc(d.name)}（${esc(d.type)}）</option>`).join('');
+    if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
+  } catch(e) { say($('setupStatus'), '端末一覧を取得できませんでした：' + e.message, true); }
+}
+$('devRefresh').onclick = refreshDevices;
+const deviceId = () => $('optDevice').value === 'sdk' ? sdkId : $('optDevice').value;
+
+function hideMeta(){ try { if ('mediaSession' in navigator && quizActive) navigator.mediaSession.metadata = new MediaMetadata({ title:'？？？', artist:'イントロクイズ' }); } catch(e){} }
+async function pause(){
+  clearTimeout(stopTimer); playToken++;
+  setReel(false, 0);
+  try { if ($('optDevice').value === 'sdk' && player) await player.pause(); else await api('/me/player/pause?device_id=' + encodeURIComponent(deviceId()), { method:'PUT' }); } catch(e){}
+}
+async function playFrom0(uri, sec){
+  const id = deviceId();
+  if (!id) { say($('quizStatus'), '再生先の準備ができていません。少し待つか、設定で別の端末を選んでください。', true); return; }
+  clearTimeout(stopTimer);
+  const my = ++playToken;
+  if (player && player.activateElement) { try { await player.activateElement(); } catch(e){} }
+  try { await api('/me/player/play?device_id=' + encodeURIComponent(id), { method:'PUT', body:JSON.stringify({ uris:[uri], position_ms:0 }) }); }
+  catch(e) { say($('quizStatus'), '再生できませんでした：' + e.message, true); return; }
+  say($('quizStatus'), '');
+  let pos = 0;
+  if ($('optDevice').value === 'sdk' && player) {
+    // 実際に音が出始めた位置を確認してから止めるタイマーを張る
+    const t0 = performance.now();
+    while (my === playToken && performance.now() - t0 < 4000) {
+      const st = await player.getCurrentState();
+      if (st && !st.paused && st.position > 0 && st.track_window.current_track) { pos = st.position; break; }
+      await sleep(40);
+    }
+  } else { await sleep(350); }
+  if (my !== playToken) return;
+  hideMeta();
+  if (sec == null) { setReel(true, 0); return; }
+  const remain = Math.max(0, sec * 1000 - pos);
+  animateReel(remain, sec * 1000, pos);
+  stopTimer = setTimeout(() => { if (my === playToken) pause(); }, remain);
+}
+let rafId = 0;
+function setReel(on, p){ cancelAnimationFrame(rafId); $('reel').classList.toggle('playing', on); $('reel').style.setProperty('--p', (p * 100) + '%'); }
+function animateReel(remain, total, already){
+  const start = performance.now();
+  setReel(true, already / total);
+  const tick = () => { const p = Math.min(1, (already + performance.now() - start) / total); $('reel').style.setProperty('--p', (p * 100) + '%'); if (p < 1) rafId = requestAnimationFrame(tick); };
+  rafId = requestAnimationFrame(tick);
+}
+if (IS_IOS) { $('vol').parentElement.innerHTML = '<span style="color:var(--mute);font-size:14px">音量はスマホ本体のボタンで調整してください</span>'; }
+else $('vol').oninput = () => { const v = $('vol').value / 100; if ($('optDevice').value === 'sdk' && player) player.setVolume(v); };
+if (!IS_IOS) $('vol').onchange = () => { if ($('optDevice').value !== 'sdk') api('/me/player/volume?volume_percent=' + $('vol').value + '&device_id=' + encodeURIComponent(deviceId()), { method:'PUT' }).catch(()=>{}); };
+
+/* ---------- クイズ進行 ---------- */
+const MULT = [1, 2, 4, 8, 16], PTS = [5, 4, 3, 2, 1];
+let qs = [], qi = 0, stage = 0, score = 0, log = [], quizActive = false, answered = false;
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const clipLen = () => Math.min(30, +$('optBase').value * MULT[stage]);
+function show(id){ for (const c of ['setupCard','quizCard','revealCard','resultCard']) $(c).classList.toggle('hide', !(Array.isArray(id) ? id.includes(c) : c === id)); }
+
+function startQuiz(){
+  if (!deviceId()) { say($('setupStatus'), '再生先の準備ができていません。少し待ってからもう一度押してください。', true); return; }
+  const n = +$('optCount').value || pool.length;
+  qs = shuffle(pool.slice()).slice(0, Math.min(n, pool.length));
+  qi = 0; score = 0; log = []; quizActive = true;
+  nextQuestion(true);
+}
+function nextQuestion(first){
+  if (!first) qi++;
+  if (qi >= qs.length) return finish();
+  stage = 0; answered = false;
+  show('quizCard');
+  $('qNo').textContent = `第${qi + 1}問 / ${qs.length}`;
+  $('qScore').textContent = score + '点';
+  const q = qs[qi];
+  if ($('optMode').value === 'choice') {
+    const others = shuffle(pool.filter(t => t !== q)).slice(0, 3);
+    q.choices = shuffle([q, ...others]);
+    $('answerChoice').innerHTML = q.choices.map((t, i) => `<button type="button" data-i="${i}">${esc(t.title)}</button>`).join('');
+    $('answerChoice').classList.remove('hide'); $('answerInput').classList.add('hide');
+  } else {
+    $('answerChoice').classList.add('hide'); $('answerInput').classList.remove('hide');
+    $('ansText').value = '';
+  }
+  updateStage();
+  playFrom0(q.uri, clipLen());
+}
+function updateStage(){
+  $('lenNow').textContent = clipLen();
+  $('stages').innerHTML = MULT.map((_, i) => `<i class="${i <= stage ? 'on' : ''}"></i>`).join('');
+  $('ptsNote').textContent = `この長さで正解すると ${PTS[stage]}点`;
+  $('moreBtn').disabled = stage >= MULT.length - 1;
+}
+$('reel').onclick = $('replayBtn').onclick = () => { if (quizActive && !answered) playFrom0(qs[qi].uri, clipLen()); };
+$('moreBtn').onclick = () => { if (stage < MULT.length - 1) { stage++; updateStage(); playFrom0(qs[qi].uri, clipLen()); } };
+$('passBtn').onclick = () => judge(null);
+$('answerChoice').onclick = e => { const b = e.target.closest('button[data-i]'); if (b) judge(qs[qi].choices[+b.dataset.i], b); };
+$('answerInput').onsubmit = e => { e.preventDefault(); const v = $('ansText').value.trim(); if (v) judge(v); };
+
+function judge(ans, btn){
+  if (answered) return;
+  answered = true;
+  const q = qs[qi];
+  let ok = false;
+  if (ans && typeof ans === 'object') ok = ans === q;
+  else if (typeof ans === 'string') { const k = keyOf(ans); ok = k === keyOf(q.title) || k === keyOf(splitTitle(q.name).base); }
+  const pts = ok ? PTS[stage] : 0;
+  score += pts;
+  log.push({ q, ok, len: ok ? clipLen() : null, pts, pass: ans === null });
+  if (btn) {
+    for (const b of $('answerChoice').querySelectorAll('button')) { b.disabled = true; if (q.choices[+b.dataset.i] === q) b.classList.add('ok'); }
+    if (!ok) btn.classList.add('ng');
+  }
+  pause();
+  $('rVerdict').textContent = ok ? `正解！ +${pts}点` : (ans === null ? 'パス' : '残念');
+  $('rVerdict').className = 'verdict ' + (ok ? 'ok' : 'ng');
+  $('rTitle').textContent = q.title;
+  $('rMeta').textContent = `${q.album}（${q.date.slice(0,4)}年）`;
+  $('rImg').src = q.img; $('rImg').alt = q.album + ' のジャケット';
+  $('nextBtn').textContent = qi + 1 >= qs.length ? '結果を見る' : '次へ';
+  setTimeout(() => { show(['quizCard','revealCard']); $('revealCard').scrollIntoView({ behavior:'smooth', block:'nearest' }); $('nextBtn').focus(); }, btn ? 500 : 0);
+}
+$('fullBtn').onclick = () => playFrom0(qs[qi].uri, null);
+$('stopBtn').onclick = pause;
+$('nextBtn').onclick = () => { pause(); nextQuestion(false); };
+
+function finish(){
+  quizActive = false;
+  pause();
+  show('resultCard');
+  const max = qs.length * PTS[0], hit = log.filter(l => l.ok).length;
+  $('tScore').textContent = score + '点';
+  $('tSub').textContent = `${qs.length}問中 ${hit}問正解（満点 ${max}点）`;
+  $('tBody').innerHTML = log.map((l, i) => `<tr><td>${i + 1}</td><td>${esc(l.q.title)}</td><td>${l.ok ? l.len + '秒' : (l.pass ? 'パス' : '不正解')}</td><td class="n">${l.pts}</td></tr>`).join('');
+  const best = store.get('best') || 0;
+  if (score > best && +$('optCount').value) store.set('best', score);
+}
+$('startBtn').onclick = startQuiz;
+$('againBtn').onclick = startQuiz;
+$('backBtn').onclick = () => show('setupCard');
+
+document.addEventListener('keydown', e => {
+  if (!quizActive || e.target.tagName === 'INPUT') return;
+  if (e.code === 'Space' && !$('quizCard').classList.contains('hide') && !answered) { e.preventDefault(); playFrom0(qs[qi].uri, clipLen()); }
+  if (e.key === 'ArrowRight' && !answered) $('moreBtn').click();
+  if (e.key >= '1' && e.key <= '4' && $('optMode').value === 'choice' && !answered) { const b = $('answerChoice').querySelectorAll('button')[+e.key - 1]; if (b) b.click(); }
+});
+
+/* ---------- 起動 ---------- */
+async function afterLogin(){
+  $('loginBox').classList.add('hide'); $('loggedBox').classList.remove('hide');
+  $('setupCard').classList.remove('hide');
+  try { const me = await api('/me'); $('meName').textContent = '（' + (me.display_name || me.id) + '）'; }
+  catch(e) { say($('connStatus'), 'ログイン情報を確認できませんでした：' + e.message + '。User Managementに登録されているか確認してください。', true); }
+  initSDK();
+  refreshDevices();
+  ensureCatalog(false);
+}
+$('logoutBtn').onclick = () => { store.del('tok'); store.del('catalog'); location.reload(); };
+
+(async () => {
+  const q = new URLSearchParams(location.search);
+  if (q.get('error')) { say($('connStatus'), 'ログインが中止されました：' + q.get('error'), true); history.replaceState(null, '', REDIRECT); }
+  if (q.get('code')) {
+    try { await tokenRequest({ grant_type:'authorization_code', code:q.get('code'), redirect_uri:REDIRECT, client_id:store.get('cid'), code_verifier:store.get('verifier') }); }
+    catch(e) { say($('connStatus'), 'ログインに失敗しました：' + e.message, true); }
+    history.replaceState(null, '', REDIRECT);
+  }
+  if (store.get('tok')) afterLogin();
+})();
+}
+</script>
+</body>
+</html>
