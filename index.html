@@ -97,7 +97,7 @@ details summary{cursor:pointer;color:var(--mute);font-size:15px;min-height:32px}
   <h2>2. 曲リストと出題設定</h2>
   <div class="row" style="justify-content:space-between;align-items:flex-end">
     <div><div class="big-n" id="nTracks">–</div><div style="color:var(--mute);font-size:14px">曲（重複を除いた数）</div></div>
-    <div class="row"><button id="reloadBtn">Spotifyから取り直す</button><button id="showListBtn">一覧を見る</button></div>
+    <div class="row"><button id="reloadBtn">Spotifyから取り直す</button><button id="showListBtn">一覧を見る</button><button id="exportBtn">共有用に書き出す</button></div>
   </div>
   <div class="status" id="loadStatus"></div>
   <div id="trackList" class="hide"></div>
@@ -304,7 +304,9 @@ async function loadCatalog(key){
   try {
     if (!part.albums) {
       say($('loadStatus'), 'アルバムとシングルの一覧を取得中…');
-      const albums = await fetchAll(`/artists/${ARTISTS[key].id}/albums?include_groups=album,single&market=from_token&limit=10`);
+      const base = `/artists/${ARTISTS[key].id}/albums?include_groups=album,single&market=from_token`;
+      let albums;
+      try { albums = await fetchAll(base + '&limit=50'); } catch(e) { if (e.rate) throw e; albums = await fetchAll(base + '&limit=10'); }
       part.albums = albums.map(al => ({ id:al.id, name:al.name, date:al.release_date || '', img:(al.images && al.images[0] && al.images[0].url) || '' }));
       store.set(pk, part);
     }
@@ -319,7 +321,7 @@ async function loadCatalog(key){
       }
       done.add(al.id); part.done = [...done];
       store.set(pk, part);
-      await sleep(120);
+      await sleep(350);
     }
   } catch(e) {
     store.set(pk, part);
@@ -357,6 +359,10 @@ function refreshPool(){
 async function ensureCatalog(force){
   catalog = force ? null : store.get('catalog_' + artistKey);
   const forKey = artistKey;
+  if (!catalog && !force) {
+    try { const r = await fetch('catalog_' + forKey + '.json', { cache:'no-cache' }); if (r.ok) { const c = await r.json(); if (c && c.raw && c.raw.length) { catalog = c; store.set('catalog_' + forKey, c); } } } catch(e){}
+    if (forKey !== artistKey) return;
+  }
   if (!catalog) {
     try { const c = await loadCatalog(forKey); if (forKey !== artistKey) return; catalog = c; }
     catch(e) { if (forKey === artistKey) say($('loadStatus'), '曲リストを取得できませんでした：' + e.message, true); return; }
@@ -366,6 +372,12 @@ async function ensureCatalog(force){
   refreshPool();
 }
 $('reloadBtn').onclick = () => ensureCatalog(true);
+$('exportBtn').onclick = async () => {
+  if (!catalog) return;
+  const txt = JSON.stringify({ at:catalog.at, raw:catalog.raw });
+  try { await navigator.clipboard.writeText(txt); say($('loadStatus'), `曲リスト（${catalog.raw.length}件）をコピーしました。Claudeのチャットに貼り付けてください。`); }
+  catch(e) { say($('loadStatus'), 'コピーできませんでした。', true); }
+};
 $('showListBtn').onclick = () => $('trackList').classList.toggle('hide');
 $('optVariant').onchange = $('optShort').onchange = refreshPool;
 
