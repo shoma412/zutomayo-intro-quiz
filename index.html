@@ -268,10 +268,11 @@ async function api(path, opt = {}, retry = 0){
   const r = await fetch(url, { ...opt, headers:{ Authorization:'Bearer ' + tk, ...(opt.body ? {'Content-Type':'application/json'} : {}) } });
   if (r.status === 401 && retry < 1) { const t = store.get('tok'); if (t) { t.exp = 0; store.set('tok', t); } return api(path, opt, retry + 1); }
   if (r.status === 429) {
-    const wait = +r.headers.get('Retry-After') || 3;
-    if (wait > 60 || retry >= 4) { const e = new Error('Spotifyの回数制限に当たりました'); e.rate = wait; throw e; }
-    if (onRateWait) onRateWait(wait);
-    await sleep(wait * 1000 + 300); return api(path, opt, retry + 1);
+    // 待ち時間（Retry-After）が読めないことがあるので、むやみに再試行しない（再試行すると制限が長引く）
+    const ra = +r.headers.get('Retry-After') || 0;
+    if (ra && ra <= 10 && retry < 2) { if (onRateWait) onRateWait(ra); await sleep(ra * 1000 + 300); return api(path, opt, retry + 1); }
+    store.set('cool_until', Date.now() + (ra ? ra * 1000 : 30 * 60000));
+    const e = new Error('Spotifyの回数制限に当たりました'); e.rate = ra || null; throw e;
   }
   if (r.status === 204 || r.status === 202) return null;
   const txt = await r.text();
@@ -297,6 +298,8 @@ async function fetchAll(url){
 }
 // 曲数の多いアーティストでも止まらないよう、少し間隔をあけて取得し、途中まで取れた分は保存して続きから再開する
 async function loadCatalog(key){
+  const cool = store.get('cool_until') || 0;
+  if (Date.now() < cool) throw new Error(`回数制限のため、あと約${Math.ceil((cool - Date.now()) / 60000)}分は曲リストを取得しません（Spotifyへの問い合わせを止めて制限の解除を待っています）`);
   const pk = 'partial_' + key;
   let part = store.get(pk);
   if (!part || Date.now() - part.at > 86400000) part = { at:Date.now(), albums:null, done:[], raw:[] };
@@ -325,7 +328,7 @@ async function loadCatalog(key){
     }
   } catch(e) {
     store.set(pk, part);
-    if (e.rate) throw new Error(`Spotifyの回数制限に当たりました。約${Math.ceil(e.rate / 60)}分後に「Spotifyから取り直す」を押すと続きから取得します（${part.done.length} / ${part.albums ? part.albums.length : '?'} 取得済み）`);
+    if ('rate' in e) throw new Error((e.rate ? `Spotifyの回数制限に当たりました。約${Math.ceil(e.rate / 60)}分後` : 'Spotifyの回数制限に当たりました。待ち時間が分からないため、30分以上あけてから') + `「Spotifyから取り直す」を押してください。続きから取得します（${part.done.length} / ${part.albums ? part.albums.length : '?'} 取得済み）`);
     throw new Error(e.message + `（「Spotifyから取り直す」で続きから再開できます。${part.done.length} / ${part.albums ? part.albums.length : '?'} 取得済み）`);
   } finally { onRateWait = null; }
   const cat = { at:Date.now(), raw:part.raw };
